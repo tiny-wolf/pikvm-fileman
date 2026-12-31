@@ -1,0 +1,987 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiKVM 文件管理</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         background: #16181d; color: #e6e8eb; }
+  header { padding: 16px 20px; background: #1e2128; border-bottom: 1px solid #2c3038; }
+  h1 { margin: 0 0 10px; font-size: 17px; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .grow { flex: 1; }
+  .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; border: 1px solid #3a3f4a; }
+  .on  { background: #14351f; border-color: #2c6e45; color: #7ee2a8; }
+  .off { background: #3a2020; border-color: #7a3535; color: #ff9c9c; }
+  .muted { color: #9aa1ad; font-size: 12px; }
+  button, .btn { background: #2b303a; color: #e6e8eb; border: 1px solid #3c4250; border-radius: 6px;
+         padding: 7px 12px; cursor: pointer; font: inherit; text-decoration: none; display: inline-block; }
+  button:hover, .btn:hover { background: #353b47; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: #1f6feb; border-color: #1f6feb; }
+  button.danger  { background: #a33; border-color: #a33; }
+  main { padding: 16px 20px 40px; max-width: 1100px; margin: 0 auto; }
+  .bar { display: flex; gap: 10px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
+  .crumbs { font-size: 13px; color: #9aa1ad; }
+  .crumbs a { color: #8ab4ff; text-decoration: none; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; background: #1b1e24; border: 1px solid #2c3038; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #262a32; }
+  th { font-size: 12px; color: #9aa1ad; font-weight: 600; }
+  td.name { word-break: break-all; }
+  td.size, td.time { white-space: nowrap; color: #9aa1ad; font-size: 13px; }
+  td.act { white-space: nowrap; text-align: right; }
+  td.act a, td.act button { padding: 3px 8px; font-size: 12px; }
+  .dir { color: #8ab4ff; cursor: pointer; }
+  #drop { border: 2px dashed transparent; border-radius: 8px; transition: .15s;
+          max-height: 55vh; overflow: auto; scrollbar-color: #3c4250 #16181d; }
+  #drop.hover { border-color: #1f6feb; background: #1a2333; }
+  #drop::-webkit-scrollbar { width: 10px; height: 10px; }
+  #drop::-webkit-scrollbar-thumb { background: #3c4250; border-radius: 6px; }
+  #drop::-webkit-scrollbar-track { background: #16181d; }
+  thead th { position: sticky; top: 0; z-index: 1; background: #1b1e24; }
+  .pager { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .pager select { padding: 5px 6px; }
+  #msg { min-height: 20px; margin: 10px 0; font-size: 13px; color: #9aa1ad; }
+  #msg.err { color: #ff8d8d; }
+  #toast { position: fixed; right: 20px; bottom: 20px; background: #3a2020; color: #ffb4b4;
+           padding: 10px 14px; border-radius: 6px; display: none; max-width: 60vw; }
+  .lock { opacity: .35; pointer-events: none; }
+  dialog { background: #1e2128; color: #e6e8eb; border: 1px solid #3c4250; border-radius: 10px;
+           padding: 20px; width: min(340px, 90vw); }
+  dialog::backdrop { background: rgba(0, 0, 0, .55); }
+  dialog h3 { margin: 0; font-size: 15px; }
+  dialog label { display: block; margin-top: 12px; font-size: 12px; color: #9aa1ad; }
+  dialog input { width: 100%; margin-top: 4px; padding: 8px 10px; background: #16181d; color: #e6e8eb;
+                 border: 1px solid #3c4250; border-radius: 6px; font: inherit; }
+  dialog .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  #busy { position: fixed; inset: 0; background: rgba(10, 12, 16, .72); display: flex;
+          align-items: center; justify-content: center; z-index: 50; }
+  .busy-box { background: #1e2128; border: 1px solid #3c4250; border-radius: 10px;
+              padding: 22px 30px; text-align: center; min-width: 260px; }
+  .spinner { width: 28px; height: 28px; margin: 0 auto 12px; border: 3px solid #3c4250;
+             border-top-color: #1f6feb; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #screenBox { position: relative; background: #000; border: 1px solid #2c3038; border-radius: 8px;
+               min-height: 140px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  #screenPlaceholder { position: absolute; z-index: 2; text-align: center; padding: 0 12px; }
+  #screenBox img { max-width: 100%; max-height: 70vh; }
+  #screenBox:fullscreen { border: 0; border-radius: 0; }
+  #screenBox:focus { outline: 2px solid #1f6feb; outline-offset: -2px; }
+  #screenBox.operating { cursor: crosshair; user-select: none; }
+  #screenBox:fullscreen img { max-height: 100vh; max-width: 100vw; }
+  select.btn { background: #2b303a; color: #e6e8eb; border: 1px solid #3c4250;
+               border-radius: 6px; padding: 7px 8px; font: inherit; }
+  /* themes */
+  :root {
+    --bg: #16181d; --panel: #1e2128; --panel2: #1b1e24;
+    --border: #2c3038; --border2: #3c4250; --row-border: #262a32;
+    --text: #e6e8eb; --muted: #9aa1ad; --link: #8ab4ff;
+    --btn: #2b303a; --btn-hover: #353b47;
+    --accent: #1f6feb; --danger: #a33;
+    --ok-bg: #14351f; --ok-border: #2c6e45; --ok-text: #7ee2a8;
+    --bad-bg: #3a2020; --bad-border: #7a3535; --bad-text: #ff9c9c;
+    --scroll: #3c4250; --scroll-track: #16181d;
+  }
+  body.light {
+    color-scheme: light;
+    --bg: #f4f6f9; --panel: #ffffff; --panel2: #ffffff;
+    --border: #dfe3e9; --border2: #c9cfd8; --row-border: #e8ebf0;
+    --text: #1f2329; --muted: #667085; --link: #1f6feb;
+    --btn: #eef1f5; --btn-hover: #e3e8ef;
+    --accent: #1f6feb; --danger: #c0392b;
+    --ok-bg: #e7f7ee; --ok-border: #9fd8b5; --ok-text: #1e7b45;
+    --bad-bg: #fdecec; --bad-border: #f0b4b4; --bad-text: #b42318;
+    --scroll: #c9cfd8; --scroll-track: #eef1f5;
+  }
+  body { background: var(--bg); color: var(--text); }
+  header { background: var(--panel); border-bottom-color: var(--border); }
+  .pill { border-color: var(--border2); }
+  .on { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
+  .off { background: var(--bad-bg); border-color: var(--bad-border); color: var(--bad-text); }
+  .muted { color: var(--muted); }
+  button, .btn, select.btn { background: var(--btn); color: var(--text); border-color: var(--border2); }
+  button:hover, .btn:hover { background: var(--btn-hover); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .crumbs { color: var(--muted); }
+  .crumbs a, .dir { color: var(--link); }
+  table { background: var(--panel2); border-color: var(--border); }
+  th, td { border-bottom-color: var(--row-border); }
+  th, td.size, td.time { color: var(--muted); }
+  thead th { background: var(--panel2); }
+  #drop { scrollbar-color: var(--scroll) var(--scroll-track); }
+  #drop::-webkit-scrollbar-thumb { background: var(--scroll); }
+  #drop::-webkit-scrollbar-track { background: var(--scroll-track); }
+  #drop.hover { border-color: var(--accent); background: var(--panel2); }
+  #msg { color: var(--muted); }
+  #msg.err { color: var(--bad-text); }
+  #toast { background: var(--bad-bg); color: var(--bad-text); border: 1px solid var(--bad-border); }
+  dialog { background: var(--panel); color: var(--text); border-color: var(--border2); }
+  dialog label { color: var(--muted); }
+  dialog input { background: var(--bg); color: var(--text); border-color: var(--border2); }
+  .busy-box { background: var(--panel); border-color: var(--border2); }
+  .spinner { border-color: var(--border2); border-top-color: var(--accent); }
+  #screenBox { width: 100%; margin: 0 auto; border-color: var(--border); }
+  #screenPlaceholder { color: #cfd4dc; }
+  #screenBox:fullscreen { width: 100% !important; }
+  .netbar { font-size: 12px; color: var(--muted); margin-top: 6px; word-break: break-all; }
+  #clock { font-variant-numeric: tabular-nums; }
+  .netbar b { color: var(--text); font-weight: 600; }
+  #screenSize { width: 110px; vertical-align: middle; }
+  input[type=range] { accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1 data-zh="PiKVM 虚拟 U 盘文件管理" data-en="PiKVM Virtual USB File Manager">PiKVM 虚拟 U 盘文件管理</h1>
+  <div class="row">
+    <span id="state" class="pill off" data-zh="未连接" data-en="Disconnected">未连接</span>
+    <span id="meta" class="muted"></span>
+    <span id="clock" class="pill">--:--:--</span>
+    <span class="grow"></span>
+    <span id="usbState" class="pill off" style="display:none">主 USB</span>
+    <button id="btnUsb" style="display:none">关闭主 USB</button>
+    <button id="btnAttach" class="primary" data-zh="开始编辑" data-en="Start editing">开始编辑</button>
+    <button id="btnDetach" style="display:none" data-zh="完成并重新连接" data-en="Finish &amp; reconnect">完成并重新连接</button>
+    <button id="btnPreview" data-zh="预览桌面" data-en="Preview">预览桌面</button>
+    <button id="btnNewImg" data-zh="新建镜像" data-en="New image">新建镜像</button>
+    <button id="btnPwd" data-zh="修改密码" data-en="Password">修改密码</button>
+    <button id="btnRefresh" data-zh="刷新" data-en="Refresh">刷新</button>
+    <button id="btnLang" title="切换语言 / Switch language">EN</button>
+    <button id="btnTheme">日间</button>
+  </div>
+  <div class="muted" style="margin-top:8px" data-zh="开始编辑会先把虚拟盘从目标机断开；请先在目标机里“安全弹出”，否则可能损坏镜像。编辑期间目标机看不到这块 U 盘。" data-en="Start editing disconnects the virtual drive from the target. Safely eject it on the target first, or the image may be damaged. The target cannot see the drive while editing.">开始编辑会先把虚拟盘从目标机断开；请先在目标机里“安全弹出”，否则可能损坏镜像。编辑期间目标机看不到这块 U 盘。</div>
+  <div id="netBar" class="netbar">—</div>
+  <div id="sysBar" class="netbar">—</div>
+</header>
+
+<main>
+  <div class="bar">
+    <div id="crumbs" class="crumbs grow"></div>
+    <button id="btnMkdir" data-zh="新建文件夹" data-en="New folder">新建文件夹</button>
+    <label class="btn"><span data-zh="上传文件" data-en="Upload">上传文件</span><input id="file" type="file" multiple hidden></label>
+  </div>
+  <div id="drop">
+    <table>
+      <thead><tr><th data-zh="名称" data-en="Name">名称</th><th data-zh="大小" data-en="Size">大小</th><th data-zh="修改时间" data-en="Modified">修改时间</th><th></th></tr></thead>
+      <tbody id="list"><tr><td colspan="4" class="muted">—</td></tr></tbody>
+    </table>
+  </div>
+  <div id="pager" class="pager" style="display:none">
+    <span id="pageInfo" class="muted"></span>
+    <span class="grow"></span>
+    <label class="muted"><span data-zh="每页" data-en="Per page">每页</span>
+      <select id="pageSize" class="btn">
+        <option value="20">20</option>
+        <option value="50">50</option>
+        <option value="100">100</option>
+        <option value="200">200</option>
+        <option value="500">500</option>
+        <option value="0" data-zh="全部" data-en="All">全部</option>
+      </select>
+    </label>
+    <button id="pagePrev" data-zh="上一页" data-en="Prev">上一页</button>
+    <button id="pageNext" data-zh="下一页" data-en="Next">下一页</button>
+  </div>
+  <section id="screenCard" style="margin-top: 22px">
+    <div class="row" style="margin-bottom: 8px">
+      <strong style="font-size: 14px" data-zh="实时桌面" data-en="Live desktop">实时桌面</strong>
+      <span id="screenMsg" class="muted">未开启</span>
+      <span class="grow"></span>
+      <label class="muted"><span data-zh="大小" data-en="Size">大小</span>
+        <input id="screenSize" type="range" min="30" max="100" step="5" value="100">
+      </label>
+      <select id="screenMode" class="btn">
+        <option value="stream" data-zh="流畅（MJPEG）" data-en="Smooth (MJPEG)">流畅（MJPEG）</option>
+        <option value="snapshot" data-zh="省资源（1 帧/秒）" data-en="Low CPU (1 fps)">省资源（1 帧/秒）</option>
+      </select>
+      <button id="btnScreen">开启画面</button>
+      <button id="btnOperate" disabled>操作画面</button>
+      <button id="btnFull" data-zh="全屏" data-en="Fullscreen">全屏</button>
+    </div>
+    <div id="screenBox">
+      <img id="screen" alt="" style="display:none">
+      <span id="screenPlaceholder" class="muted">点“开启画面”查看桌面；需要操作时点“操作画面”</span>
+    </div>
+  </section>
+
+  <section id="toolsCard" style="margin-top: 22px">
+    <div class="row" style="margin-bottom: 8px">
+      <strong style="font-size: 14px" data-zh="系统工具" data-en="System tools">系统工具</strong>
+      <span id="provMsg" class="muted"></span>
+      <span class="grow"></span>
+      <button id="btnProvRefresh" data-zh="刷新" data-en="Refresh">刷新</button>
+    </div>
+    <div id="provInfo" class="muted">—</div>
+    <div class="row" style="margin-top: 10px">
+      <button id="btnExpand" data-zh="扩容存储" data-en="Expand storage">扩容存储</button>
+      <button id="btnIdentity" data-zh="重置设备身份" data-en="Reset identity">重置设备身份</button>
+    </div>
+    <pre id="provOut" style="display:none; white-space:pre-wrap; max-height:200px; overflow:auto; background:var(--panel2); border:1px solid var(--border); border-radius:6px; padding:8px; margin-top:10px; font-size:12px"></pre>
+  </section>
+
+  <div id="msg"></div>
+  <div id="toast"></div>
+  <footer class="muted" style="margin-top: 28px"><span data-zh="PiKVM 文件管理" data-en="PiKVM File Manager">PiKVM 文件管理</span> · v<span id="ver"></span></footer>
+</main>
+
+<dialog id="pwdDlg">
+  <form id="pwdForm">
+    <h3 data-zh="修改文件管理密码" data-en="Change file manager password">修改文件管理密码</h3>
+    <label data-zh="新密码（至少 6 位）" data-en="New password (min 6 chars)">新密码（至少 6 位）</label>
+    <input id="pwd1" type="password" autocomplete="new-password">
+    <label data-zh="确认新密码" data-en="Confirm new password">确认新密码</label>
+    <input id="pwd2" type="password" autocomplete="new-password">
+    <div class="row">
+      <button type="button" id="pwdCancel" data-zh="取消" data-en="Cancel">取消</button>
+      <button type="submit" class="primary" data-zh="保存" data-en="Save">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="imgDlg">
+  <form id="imgForm">
+    <h3 data-zh="新建 FAT32 镜像" data-en="New FAT32 image">新建 FAT32 镜像</h3>
+    <label data-zh="文件名" data-en="File name">文件名</label>
+    <input id="imgName" value="flash2.img" autocomplete="off">
+    <label data-zh="大小（MB，64～32768）" data-en="Size (MB, 64-32768)">大小（MB，64～32768）</label>
+    <input id="imgSize" type="number" min="64" max="32768" step="64" value="1024">
+    <div id="imgHint" class="muted" style="margin-top:10px"></div>
+    <div id="imgList" class="muted" style="margin-top:6px; word-break:break-all"></div>
+    <div class="row">
+      <button type="button" id="imgCancel" data-zh="取消" data-en="Cancel">取消</button>
+      <button type="submit" class="primary" data-zh="创建" data-en="Create">创建</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="busy" style="display:none">
+  <div class="busy-box">
+    <div class="spinner"></div>
+    <div id="busyText">正在处理…</div>
+    <div id="busyTime" class="muted" style="margin-top:6px">0.0 秒</div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let mounted = false;
+let path = "";
+let busy = false;
+let allItems = [], page = 0;
+let pageSize = parseInt(localStorage.getItem("fileman.pageSize") || "100", 10);
+if (![0, 20, 50, 100, 200, 500].includes(pageSize)) pageSize = 100;
+let lang = localStorage.getItem("fileman.lang") || "zh";
+let theme = localStorage.getItem("fileman.theme") || "dark";
+let lastStatus = null, usbOn = true;
+let screenSize = parseInt(localStorage.getItem("fileman.screenSize") || "100", 10);
+if (!(screenSize >= 30 && screenSize <= 100)) screenSize = 100;
+let clockOffsetMs = 0;
+let clockTzOffsetSec = -new Date().getTimezoneOffset() * 60;
+function tr(zh, en) { return lang === "en" ? en : zh; }
+function tickClock() {
+  const d = new Date(Date.now() + clockOffsetMs + clockTzOffsetSec * 1000);
+  const p = x => String(x).padStart(2, "0");
+  $("clock").textContent = p(d.getUTCHours()) + ":" + p(d.getUTCMinutes()) + ":" + p(d.getUTCSeconds());
+  $("clock").title = d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate()) + " " +
+    p(d.getUTCHours()) + ":" + p(d.getUTCMinutes()) + ":" + p(d.getUTCSeconds());
+}
+function applyTheme() {
+  document.body.classList.toggle("light", theme === "light");
+  $("btnTheme").textContent = theme === "light" ? tr("夜间", "Dark") : tr("日间", "Light");
+}
+function applyScreenSize() {
+  $("screenBox").style.width = screenSize + "%";
+  $("screenSize").value = String(screenSize);
+}
+
+function toast(t) { const el = $("toast"); el.textContent = t; el.style.display = "block";
+  clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", 5000); }
+function setMsg(t, err) { const el = $("msg"); el.textContent = t || ""; el.className = err ? "err" : ""; }
+let busyTimer = null, busyStart = 0;
+function showBusy(text) {
+  busyStart = Date.now();
+  $("busyText").textContent = text;
+  $("busyTime").textContent = "0.0" + (lang === "en" ? " s" : " 秒");
+  $("busy").style.display = "flex";
+  clearInterval(busyTimer);
+  busyTimer = setInterval(() => {
+    $("busyTime").textContent = ((Date.now() - busyStart) / 1000).toFixed(1) + (lang === "en" ? " s" : " 秒");
+  }, 100);
+}
+function hideBusy() { clearInterval(busyTimer); busyTimer = null; $("busy").style.display = "none"; }
+function fmtSize(n) { if (n == null) return "—"; const u = ["B","KB","MB","GB"];
+  let i = 0; let v = n; while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return (i === 0 ? Math.round(v) : v.toFixed(1)) + " " + u[i]; }
+function fmtTime(t) { if (!t) return "—"; const d = new Date(t * 1000);
+  const p = x => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; }
+function join(dir, name) { return dir ? dir + "/" + name : name; }
+function fmtRate(v) { return (v == null) ? "—" : fmtSize(v) + "/s"; }
+async function refreshNet() {
+  if (document.hidden) return;
+  const bar = $("netBar");
+  try {
+    const d = await api("GET", "/api/net");
+    if (!d.interfaces.length) {
+      bar.textContent = tr("网络：没有可显示的接口", "Network: no interfaces");
+      bar.title = "";
+      return;
+    }
+    bar.textContent = d.interfaces.map(n =>
+      n.name + " " + (n.speed_mbps ? n.speed_mbps + "M" : "—") +
+      " ↓" + fmtRate(n.rx_rate) + " ↑" + fmtRate(n.tx_rate) +
+      " · Σ↓" + fmtSize(n.rx_bytes) + " Σ↑" + fmtSize(n.tx_bytes)
+    ).join("   ");
+    bar.title = d.interfaces.map(n =>
+      n.name + ": " + tr("累计", "Total") + " ↓" + fmtSize(n.rx_bytes) + " ↑" + fmtSize(n.tx_bytes)
+    ).join("\n");
+  } catch (e) {
+    bar.textContent = tr("网络：", "Network: ") + e.message;
+    bar.title = "";
+  }
+}
+
+async function refreshSys() {
+  if (document.hidden) return;
+  const bar = $("sysBar");
+  try {
+    const d = await api("GET", "/api/sys");
+    if (d.ts) {
+      clockOffsetMs = d.ts * 1000 - Date.now();
+      clockTzOffsetSec = d.tz_offset || 0;
+      tickClock();
+    }
+    const parts = [];
+    parts.push("CPU " + (d.cpu_temp != null ? d.cpu_temp + "°C" : "—"));
+    parts.push(d.cpu_usage != null ? d.cpu_usage.toFixed(0) + "%" : "—");
+    if (d.memory) {
+      parts.push(tr("内存", "Mem") + " " + d.memory.percent + "% (" +
+        fmtSize(d.memory.used) + " / " + fmtSize(d.memory.total) + ")");
+    }
+    if (d.mem_temp != null) parts.push(tr("内存温度", "Mem temp") + " " + d.mem_temp + "°C");
+    bar.textContent = parts.join(" · ");
+    bar.title = tr("树莓派通常没有内存温度传感器，有则显示。",
+      "Raspberry Pi usually has no RAM temp sensor; shown when available.");
+  } catch (e) {
+    bar.textContent = tr("系统：", "System: ") + e.message;
+    bar.title = "";
+  }
+}
+
+let lastProv = null;
+function renderProvision(d) {
+  lastProv = d;
+  const info = $("provInfo");
+  const be = $("btnExpand"), bi = $("btnIdentity");
+  if (!d || !d.available) {
+    info.textContent = tr("不可用：", "Unavailable: ") + ((d && d.error) || "");
+    $("provMsg").textContent = "";
+    be.disabled = true; bi.disabled = true;
+    return;
+  }
+  const card = fmtSize((d.card_mb || 0) * 1024 * 1024);
+  const part = fmtSize((d.partition_mb || 0) * 1024 * 1024);
+  const free = fmtSize((d.free_mb || 0) * 1024 * 1024);
+  info.textContent = tr("卡片 ", "Card ") + card +
+    tr(" · 分区 ", " · Partition ") + part +
+    tr(" · 未分配 ", " · Unallocated ") + free +
+    " · " + (d.needs_expand ? tr("未扩容", "not expanded") : tr("已扩容", "already expanded")) +
+    (d.editing ? tr("（虚拟盘已连接/编辑中）", " (drive connected / editing)") : "");
+  info.title = (d.msd || "") + (d.fstype ? " (" + d.fstype + ")" : "");
+  be.textContent = d.needs_expand ? tr("扩容存储", "Expand storage") : tr("已扩容", "Already expanded");
+  be.disabled = !d.needs_expand || !!d.editing || !!d.certs_symlink;
+  be.title = d.editing ? tr("请先断开虚拟盘/完成编辑", "Disconnect the drive / finish editing first") : "";
+  bi.disabled = !!d.certs_symlink;
+  bi.title = d.certs_symlink ? tr("证书是符号链接，已禁用", "Certificate is a symlink; disabled") : "";
+}
+async function refreshProvision() {
+  try { renderProvision(await api("GET", "/api/provision/status")); }
+  catch (e) { $("provInfo").textContent = e.message; }
+}
+async function runProvisionAction(action) {
+  const isExpand = action === "expand";
+  const ask = isExpand
+    ? tr("扩容会把 MSD 分区扩展到整卡并 resize2fs。\n请先在 Drive 菜单断开虚拟盘、完成文件编辑。\n已经扩容时会直接拒绝，不会重复扩容。\n\n继续？", "This expands the MSD partition to the full card and runs resize2fs.\nDisconnect the virtual drive and finish editing first.\nIf already expanded it will be refused.\n\nContinue?")
+    : tr("重置身份会重新生成 machine-id、SSH host key 和 SSL 证书。\nqKVM 里这台设备需要重新信任新证书。\n\n继续？", "This regenerates machine-id, SSH host keys and SSL certificates.\nqKVM will need to trust the new certificate.\n\nContinue?");
+  if (!confirm(ask)) return;
+  showBusy(isExpand ? tr("正在扩容存储…", "Expanding storage…") : tr("正在重置设备身份…", "Resetting identity…"));
+  $("provOut").style.display = "block";
+  $("provOut").textContent = "";
+  $("provMsg").textContent = "";
+  try {
+    const r = await api("POST", "/api/provision/" + action);
+    $("provOut").textContent = r.output || "OK";
+    $("provMsg").textContent = isExpand ? tr("扩容完成", "Expansion complete") : tr("身份已重置", "Identity reset");
+    toast(isExpand
+      ? tr("扩容完成", "Expansion complete")
+      : tr("身份已重置，PiKVM 证书已更换，qKVM 需重新信任", "Identity reset; PiKVM certificates changed, re-trust in qKVM"));
+    await refreshProvision();
+  } catch (e) {
+    $("provOut").textContent = e.message;
+    toast(e.message);
+  } finally { hideBusy(); }
+}
+
+let screenOn = false, screenTimer = null, screenInfoTimer = null;
+let operating = false, pressedKeys = new Set(), pressedButtons = new Set();
+let pendingMove = null, moveTimer = null, inputErrorShown = false;
+let inputChain = Promise.resolve();
+function screenHint() { return tr("点“开启画面”查看桌面；需要操作时点“操作画面”", "Click Start to view; click Control to operate"); }
+function syncScreenLabels() {
+  $("btnScreen").textContent = screenOn ? tr("停止", "Stop") : tr("开启画面", "Start");
+  $("btnOperate").textContent = operating ? tr("退出操作", "Exit control") : tr("操作画面", "Control");
+  if (!screenOn) {
+    $("screenMsg").textContent = tr("未开启", "Off");
+    $("screenPlaceholder").textContent = screenHint();
+  } else if (operating) {
+    $("screenMsg").textContent = tr("操作中：点击画面，按 Esc 退出", "Controlling: click the screen, Esc to exit");
+  } else {
+    $("screenMsg").textContent = $("screenMode").value === "stream" ? tr("实时（MJPEG）", "Live (MJPEG)") : tr("快照，1 帧/秒", "Snapshot (1 fps)");
+  }
+}
+function screenError(text) {
+  $("screenMsg").textContent = text;
+  $("screenPlaceholder").textContent = text;
+  $("screenPlaceholder").style.display = "";
+}
+async function refreshScreenInfo() {
+  if (!screenOn) return;
+  try {
+    const d = await api("GET", "/api/screen/info");
+    if (!screenOn) return;
+    if (d && d.online === false) {
+      screenError(tr("目标机没有视频信号（黑屏）", "No video signal (black screen)"));
+    } else {
+      $("screenPlaceholder").style.display = "none";
+      syncScreenLabels();
+    }
+  } catch (e) {}
+}
+function screenInput(payload) {
+  inputChain = inputChain.then(() => fetch("/api/input", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    cache: "no-store",
+  })).then(r => {
+    if (!r.ok) {
+      if (!inputErrorShown) { inputErrorShown = true; toast(tr("输入被拒绝（KVMD 未授权或不可用）", "Input rejected (KVMD unauthorized or unavailable)")); }
+      console.warn("input rejected", payload.type, r.status);
+    }
+  }).catch(() => {});
+}
+function screenPos(ev) {
+  const img = $("screen"), r = img.getBoundingClientRect();
+  const nx = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+  const ny = Math.max(0, Math.min(1, (ev.clientY - r.top) / Math.max(1, r.height)));
+  return { to_x: Math.round(nx * 65535 - 32768), to_y: Math.round(ny * 65535 - 32768) };
+}
+function queueMove(ev) {
+  if (!operating) return;
+  pendingMove = screenPos(ev);
+  if (moveTimer) return;
+  moveTimer = setTimeout(() => {
+    moveTimer = null;
+    const p = pendingMove; pendingMove = null;
+    if (operating && p) screenInput({ type: "move", to_x: p.to_x, to_y: p.to_y });
+  }, 25);
+}
+function releaseAllInput() {
+  pressedKeys.forEach(key => screenInput({ type: "key", key, state: false }));
+  pressedKeys.clear();
+  pressedButtons.forEach(button => screenInput({ type: "button", button, state: false }));
+  pressedButtons.clear();
+  pendingMove = null;
+  if (moveTimer) { clearTimeout(moveTimer); moveTimer = null; }
+}
+function startOperate() {
+  if (!screenOn) return;
+  operating = true;
+  syncScreenLabels();
+  $("screenBox").classList.add("operating");
+  $("screenBox").tabIndex = 0;
+  $("screenBox").focus();
+}
+function stopOperate() {
+  if (!operating) return;
+  releaseAllInput();
+  operating = false;
+  syncScreenLabels();
+  $("screenBox").classList.remove("operating");
+  $("screenBox").blur();
+}
+function stopScreen() {
+  if (operating) stopOperate();
+  screenOn = false;
+  clearInterval(screenTimer); screenTimer = null;
+  clearInterval(screenInfoTimer); screenInfoTimer = null;
+  const img = $("screen");
+  img.removeAttribute("src");
+  img.style.display = "none";
+  $("screenPlaceholder").textContent = screenHint();
+  $("screenPlaceholder").style.display = "";
+  syncScreenLabels();
+  $("btnOperate").disabled = true;
+  $("screenMsg").textContent = tr("已停止", "Stopped");
+}
+function startScreen() {
+  stopScreen();
+  screenOn = true;
+  const img = $("screen"), mode = $("screenMode").value;
+  img.style.display = "block";
+  $("screenPlaceholder").style.display = "none";
+  syncScreenLabels();
+  $("btnOperate").disabled = false;
+  img.onerror = () => {
+    if (!screenOn) return;
+    screenError(tr("画面加载失败（检查 ustreamer / 密码）", "Failed to load video (check ustreamer / password)"));
+  };
+  if (mode === "stream") {
+    img.src = "/api/screen/stream?t=" + Date.now();
+  } else {
+    const tick = () => {
+      if (!screenOn) return;
+      img.src = "/api/screen/snapshot?t=" + Date.now();
+    };
+    tick();
+    screenTimer = setInterval(tick, 1000);
+  }
+  refreshScreenInfo();
+  screenInfoTimer = setInterval(refreshScreenInfo, 5000);
+}
+
+async function api(method, url, body, headers) {
+  const r = await fetch(url, { method, body, headers: headers || {}, cache: "no-store" });
+  let data = null;
+  try { data = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((data && data.error) || r.status + " " + r.statusText);
+  return data;
+}
+
+function renderStatus(st) {
+  lastStatus = st;
+  mounted = !!st.mounted;
+  if (st.version) $("ver").textContent = st.version;
+  const el = $("state");
+  el.className = "pill " + (mounted ? "on" : "off");
+  el.textContent = mounted
+    ? tr("编辑中（目标机看不到 U 盘）", "Editing (target cannot see the drive)")
+    : tr("目标机已连接", "Connected to target");
+  const bits = [];
+  if (st.image) bits.push(st.image);
+  if (st.cdrom != null) bits.push(st.cdrom ? "CD-ROM" : "Flash");
+  if (st.rw != null) bits.push(st.rw ? tr("可写", "Writable") : tr("只读", "Read-only"));
+  if (mounted && st.free != null) bits.push(tr("剩余 ", "Free ") + fmtSize(st.free));
+  $("meta").textContent = bits.join(" · ");
+  $("btnAttach").style.display = mounted ? "none" : "";
+  $("btnDetach").style.display = mounted ? "" : "none";
+  $("btnAttach").disabled = busy;
+  $("btnDetach").disabled = busy;
+  const usb = st.usb;
+  if (usb && usb.available) {
+    $("usbState").style.display = "";
+    $("usbState").className = "pill " + (usb.on ? "on" : "off");
+    $("usbState").textContent = usb.on ? tr("主 USB 已开启", "Main USB on") : tr("主 USB 已关闭", "Main USB off");
+    usbOn = usb.on;
+    const ub = $("btnUsb");
+    ub.style.display = "";
+    ub.textContent = usb.on ? tr("关闭主 USB", "Disconnect main USB") : tr("打开主 USB", "Connect main USB");
+    ub.className = usb.on ? "danger" : "primary";
+    ub.disabled = mounted || busy;
+    if (usb.on === false) $("btnAttach").disabled = true;
+  } else {
+    $("usbState").style.display = "none";
+    $("btnUsb").style.display = "none";
+  }
+  $("drop").classList.toggle("lock", !mounted);
+  $("btnMkdir").classList.toggle("lock", !mounted);
+  if (st.hid) {
+    $("btnOperate").title = st.hid.ok
+      ? tr("HID 代理用户: ", "HID proxy user: ") + (st.hid.user || "")
+      : tr("HID 代理不可用: ", "HID proxy unavailable: ") + (st.hid.error || "");
+  }
+}
+
+async function loadStatus() {
+  try { renderStatus(await api("GET", "/api/status")); }
+  catch (e) { toast(e.message); }
+}
+
+function renderCrumbs() {
+  const box = $("crumbs"); box.innerHTML = "";
+  const root = document.createElement("a");
+  root.textContent = tr("根目录", "Root"); root.onclick = () => { path = ""; loadList(); }; box.appendChild(root);
+  if (!path) return;
+  let acc = "";
+  path.split("/").filter(Boolean).forEach(part => {
+    acc = acc ? acc + "/" + part : part;
+    box.appendChild(document.createTextNode(" / "));
+    const a = document.createElement("a");
+    a.textContent = part;
+    const target = acc;
+    a.onclick = () => { path = target; loadList(); };
+    box.appendChild(a);
+  });
+}
+
+function rowFor(item) {
+  const row = document.createElement("tr");
+  const tdName = document.createElement("td");
+  tdName.className = "name";
+  const label = document.createElement("span");
+  label.textContent = (item.dir ? "📁 " : "") + item.name;
+  if (item.dir) { label.className = "dir"; label.onclick = () => { path = join(path, item.name); loadList(); }; }
+  tdName.appendChild(label);
+  const tdSize = document.createElement("td"); tdSize.className = "size";
+  tdSize.textContent = item.dir ? "—" : fmtSize(item.size);
+  const tdTime = document.createElement("td"); tdTime.className = "time";
+  tdTime.textContent = fmtTime(item.mtime);
+  const tdAct = document.createElement("td"); tdAct.className = "act";
+  if (!item.dir) {
+    const a = document.createElement("a");
+    a.className = "btn"; a.textContent = tr("下载", "Download");
+    a.href = "/api/get?path=" + encodeURIComponent(join(path, item.name));
+    a.download = item.name;
+    tdAct.appendChild(a);
+  }
+  const del = document.createElement("button");
+  del.className = "danger"; del.textContent = tr("删除", "Delete"); del.style.marginLeft = "6px";
+  del.onclick = async () => {
+    if (!confirm(tr(`确定删除 ${item.name} ?`, `Delete ${item.name}?`))) return;
+    try { await api("DELETE", "/api/del?path=" + encodeURIComponent(join(path, item.name)));
+      setMsg(tr("已删除 ", "Deleted ") + item.name); loadList(false); }
+    catch (e) { toast(e.message); }
+  };
+  tdAct.appendChild(del);
+  row.append(tdName, tdSize, tdTime, tdAct);
+  return row;
+}
+
+async function loadList(resetPage = true) {
+  renderCrumbs();
+  if (!mounted) {
+    allItems = []; page = 0;
+    $("list").innerHTML = '<tr><td colspan="4" class="muted">' + tr("先点“开始编辑”", "Click “Start editing” first") + "</td></tr>";
+    $("pager").style.display = "none";
+    return;
+  }
+  if (resetPage) page = 0;
+  try {
+    const data = await api("GET", "/api/ls?path=" + encodeURIComponent(path));
+    allItems = data.items;
+    renderList();
+    setMsg(tr("剩余空间 ", "Free ") + fmtSize(data.free) + " / " + fmtSize(data.total));
+  } catch (e) {
+    setMsg(e.message, true);
+    if (/未进入编辑模式/.test(e.message)) { await loadStatus(); }
+  }
+}
+
+function renderList() {
+  const tb = $("list"); tb.innerHTML = "";
+  const total = allItems.length;
+  const per = pageSize || total || 1;
+  const pages = pageSize ? Math.max(1, Math.ceil(total / per)) : 1;
+  if (page > pages - 1) page = pages - 1;
+  if (page < 0) page = 0;
+  const slice = pageSize ? allItems.slice(page * per, page * per + per) : allItems;
+  if (!slice.length) tb.innerHTML = '<tr><td colspan="4" class="muted">' + tr("空目录", "Empty folder") + "</td></tr>";
+  slice.forEach(it => tb.appendChild(rowFor(it)));
+  $("pager").style.display = "flex";
+  $("pageInfo").textContent = lang === "en"
+    ? total + (total === 1 ? " item" : " items") + (pageSize && total > 0 ? ", page " + (page + 1) + "/" + pages : "")
+    : "共 " + total + " 项" + (pageSize && total > 0 ? "，第 " + (page + 1) + "/" + pages + " 页" : "");
+  $("pagePrev").disabled = page <= 0;
+  $("pageNext").disabled = page >= pages - 1;
+  $("pageSize").value = String(pageSize);
+}
+
+function uploadFiles(files) {
+  if (!mounted || !files.length) return;
+  const arr = Array.from(files);
+  let idx = 0;
+  const next = () => {
+    if (idx >= arr.length) { setMsg(tr("上传完成", "Upload complete")); loadList(false); loadStatus(); return; }
+    const f = arr[idx++];
+    setMsg(`(${idx}/${arr.length}) ${tr("上传", "Uploading")} ${f.name} … 0%`);
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", "/api/put?path=" + encodeURIComponent(path) + "&name=" + encodeURIComponent(f.name));
+    xhr.upload.onprogress = ev => {
+      if (ev.lengthComputable) {
+        const pct = Math.round(ev.loaded / ev.total * 100);
+        setMsg(`(${idx}/${arr.length}) ${tr("上传", "Uploading")} ${f.name} … ${pct}%`);
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) next();
+      else {
+        let m = xhr.statusText;
+        try { m = JSON.parse(xhr.responseText).error || m; } catch (e) {}
+        toast(tr("上传失败: ", "Upload failed: ") + m);
+      }
+    };
+    xhr.onerror = () => toast(tr("上传失败: 网络错误", "Upload failed: network error"));
+    xhr.send(f);
+  };
+  next();
+}
+
+$("btnAttach").onclick = async () => {
+  if (!confirm(tr("开始编辑会先把虚拟 U 盘从目标机断开。\n请确认目标机里已经安全弹出，否则可能损坏镜像。\n\n继续？", "Start editing will disconnect the virtual USB drive from the target.\nMake sure it is safely ejected on the target first, or the image may be damaged.\n\nContinue?"))) return;
+  showBusy(tr("正在断开目标机的 U 盘并挂载镜像…", "Disconnecting the drive and mounting the image…"));
+  busy = true;
+  $("btnAttach").disabled = true; $("btnUsb").disabled = true;
+  try {
+    renderStatus(await api("POST", "/api/attach"));
+    setMsg(tr("已进入编辑模式，目标机暂时看不到 U 盘", "Editing mode: the target cannot see the drive"));
+    await loadList();
+  } catch (e) { toast(e.message); }
+  finally { busy = false; hideBusy(); await loadStatus(); }
+};
+
+$("btnDetach").onclick = async () => {
+  showBusy(tr("正在保存并重新连接 U 盘…", "Saving and reconnecting the drive…"));
+  busy = true; $("btnDetach").disabled = true; $("btnUsb").disabled = true;
+  try {
+    const st = await api("POST", "/api/detach");
+    renderStatus(st);
+    $("list").innerHTML = '<tr><td colspan="4" class="muted">' + tr("已重新连接，目标机可以使用这块 U 盘了", "Reconnected: the target can use the drive again") + "</td></tr>";
+    allItems = []; $("pager").style.display = "none";
+    setMsg(tr("已保存并重新连接 U 盘", "Saved and reconnected"));
+    if (st.rw === false) toast(tr("注意：目标机当前是只读模式，写入会提示写保护。请检查 KVMD 的 RW 标志。", "Warning: the target drive is read-only. Check the KVMD RW flag."));
+  } catch (e) { toast(e.message); }
+  finally { busy = false; hideBusy(); await loadStatus(); }
+};
+
+$("btnUsb").onclick = async () => {
+  const turningOff = usbOn;
+  if (turningOff && !confirm(tr("关闭主 USB 会把键盘、鼠标和 U 盘一起从目标机断开，\n等同于拔掉 USB 线。\n如果 U 盘里有未保存的数据，请先在目标机安全弹出。\n可以随时在本页面重新打开。\n\n继续？", "Disconnecting the main USB removes keyboard, mouse and drive from the target,\nlike unplugging the USB cable.\nSafely eject the drive on the target first.\nYou can reconnect it here at any time.\n\nContinue?"))) return;
+  showBusy(turningOff ? tr("正在关闭主 USB…", "Disconnecting main USB…") : tr("正在打开主 USB…", "Connecting main USB…"));
+  busy = true; $("btnUsb").disabled = true; $("btnAttach").disabled = true;
+  try {
+    renderStatus(await api("POST", turningOff ? "/api/usb/off" : "/api/usb/on"));
+    toast(turningOff ? tr("主 USB 已关闭", "Main USB disconnected") : tr("主 USB 已开启", "Main USB connected"));
+    await loadList();
+  } catch (e) { toast(e.message); }
+  finally { busy = false; hideBusy(); await loadStatus(); }
+};
+
+$("btnRefresh").onclick = async () => { await loadStatus(); await loadList(false); };
+$("btnProvRefresh").onclick = refreshProvision;
+$("btnExpand").onclick = () => runProvisionAction("expand");
+$("btnIdentity").onclick = () => runProvisionAction("identity");
+
+$("btnMkdir").onclick = async () => {
+  if (!mounted) return;
+  const name = prompt(tr("文件夹名称", "Folder name"));
+  if (!name) return;
+  try {
+    await api("POST", "/api/mkdir?path=" + encodeURIComponent(path) + "&name=" + encodeURIComponent(name));
+    loadList(false);
+  } catch (e) { toast(e.message); }
+};
+
+$("pagePrev").onclick = () => { if (page > 0) { page--; renderList(); } };
+$("pageNext").onclick = () => { page++; renderList(); };
+$("pageSize").onchange = () => {
+  pageSize = parseInt($("pageSize").value, 10) || 0;
+  localStorage.setItem("fileman.pageSize", String(pageSize));
+  page = 0;
+  if (mounted) renderList();
+};
+
+$("btnPwd").onclick = () => {
+  $("pwd1").value = ""; $("pwd2").value = "";
+  $("pwdDlg").showModal();
+  $("pwd1").focus();
+};
+$("pwdCancel").onclick = () => $("pwdDlg").close();
+$("pwdForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const p1 = $("pwd1").value, p2 = $("pwd2").value;
+  if (p1.length < 6) { alert(tr("密码至少 6 位", "Password must be at least 6 characters")); return; }
+  if (p1 !== p2) { alert(tr("两次输入的密码不一致", "Passwords do not match")); return; }
+  try {
+    const r = await fetch("/api/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: p1 }),
+    });
+    let data = {};
+    try { data = await r.json(); } catch (e) {}
+    if (!r.ok) throw new Error(data.error || r.status + " " + r.statusText);
+    $("pwdDlg").close();
+    toast(tr("密码已修改，页面即将刷新，请用新密码登录", "Password changed. The page will reload; log in with the new password."));
+    setTimeout(() => location.reload(), 1500);
+  } catch (e) { alert(tr("修改失败: ", "Change failed: ") + e.message); }
+};
+
+$("btnNewImg").onclick = async () => {
+  $("imgName").value = "flash2.img";
+  $("imgSize").value = 1024;
+  $("imgHint").textContent = "";
+  $("imgList").textContent = "";
+  $("imgDlg").showModal();
+  try {
+    const d = await api("GET", "/api/images");
+    $("imgHint").textContent = tr("当前剩余空间 ", "Free space: ") + fmtSize(d.free);
+    $("imgList").textContent = d.items.length
+      ? tr("已有镜像：", "Existing: ") + d.items.map(i => i.name + " (" + fmtSize(i.size) + ")").join(tr("、", ", "))
+      : tr("目录里还没有镜像", "No images yet");
+  } catch (e) { $("imgHint").textContent = e.message; }
+};
+$("imgCancel").onclick = () => $("imgDlg").close();
+$("imgForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const name = $("imgName").value.trim();
+  const size = parseInt($("imgSize").value, 10);
+  if (!name) { alert(tr("请输入文件名", "Enter a file name")); return; }
+  if (!size || size < 64) { alert(tr("大小至少 64 MB", "Size must be at least 64 MB")); return; }
+  if (!confirm(tr("创建 " + name + "（" + size + " MB，MBR + FAT32）？\n创建后去 PiKVM 的 Drive 菜单刷新即可看到。", "Create " + name + " (" + size + " MB, MBR + FAT32)?\nRefresh the Drive menu in PiKVM to see it."))) return;
+  $("imgDlg").close();
+  showBusy(tr("正在创建 FAT32 镜像…", "Creating FAT32 image…"));
+  try {
+    const r = await api("POST", "/api/image/create",
+      JSON.stringify({ name, size_mb: size }),
+      { "Content-Type": "application/json" });
+    let msg = tr("已创建 ", "Created ") + r.name + " (" + fmtSize(r.size) + ")";
+    msg += r.selected ? tr("，已设为当前镜像", ", set as current image") : tr("，但设为当前镜像失败", ", but failed to set as current image");
+    if (r.warning) msg += "：" + r.warning;
+    toast(msg);
+  } catch (e) { toast(tr("创建失败: ", "Create failed: ") + e.message); }
+  finally { hideBusy(); }
+};
+
+$("btnPreview").onclick = () => {
+  $("screenCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (!screenOn) {
+    $("screenMode").value = "snapshot";
+    startScreen();
+  }
+};
+$("btnScreen").onclick = () => { if (screenOn) stopScreen(); else startScreen(); };
+$("screenMode").onchange = () => { if (screenOn) startScreen(); };
+$("btnFull").onclick = () => {
+  const box = $("screenBox");
+  if (box.requestFullscreen) box.requestFullscreen();
+};
+$("btnOperate").onclick = () => { if (operating) stopOperate(); else startOperate(); };
+
+const BUTTON_MAP = { 0: "left", 1: "middle", 2: "right", 3: "up", 4: "down" };
+$("screenBox").addEventListener("mousemove", ev => {
+  if (!operating) return;
+  ev.preventDefault();
+  queueMove(ev);
+});
+$("screen").addEventListener("mousedown", ev => {
+  if (!operating) return;
+  ev.preventDefault();
+  $("screenBox").focus();
+  const b = BUTTON_MAP[ev.button];
+  if (b) {
+    pressedButtons.add(b);
+    screenInput({ type: "button", button: b, state: true });
+  }
+});
+window.addEventListener("mouseup", ev => {
+  if (!operating) return;
+  const b = BUTTON_MAP[ev.button];
+  if (b && pressedButtons.has(b)) {
+    pressedButtons.delete(b);
+    screenInput({ type: "button", button: b, state: false });
+  }
+});
+$("screen").addEventListener("contextmenu", ev => { if (operating) ev.preventDefault(); });
+$("screen").addEventListener("wheel", ev => {
+  if (!operating) return;
+  ev.preventDefault();
+  const clamp = v => Math.max(-127, Math.min(127, Math.round(v)));
+  screenInput({ type: "wheel", delta_x: clamp(ev.deltaX), delta_y: clamp(ev.deltaY) });
+}, { passive: false });
+$("screenBox").addEventListener("keydown", ev => {
+  if (!operating) return;
+  if (ev.key === "Escape") { ev.preventDefault(); stopOperate(); return; }
+  if (!ev.code) return;
+  ev.preventDefault();
+  if (!pressedKeys.has(ev.code)) {
+    pressedKeys.add(ev.code);
+    screenInput({ type: "key", key: ev.code, state: true });
+  }
+});
+$("screenBox").addEventListener("keyup", ev => {
+  if (!operating) return;
+  if (!ev.code) return;
+  ev.preventDefault();
+  if (pressedKeys.has(ev.code)) {
+    pressedKeys.delete(ev.code);
+    screenInput({ type: "key", key: ev.code, state: false });
+  }
+});
+$("screenBox").addEventListener("blur", () => { if (operating) releaseAllInput(); });
+
+function applyLang() {
+  document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
+  document.title = tr("PiKVM 文件管理", "PiKVM File Manager");
+  document.querySelectorAll("[data-zh]").forEach(el => {
+    el.textContent = lang === "en" ? el.dataset.en : el.dataset.zh;
+  });
+  $("btnLang").textContent = lang === "en" ? "中文" : "EN";
+  applyTheme();
+  syncScreenLabels();
+  if (lastStatus) renderStatus(lastStatus);
+  if (lastProv) renderProvision(lastProv);
+  renderCrumbs();
+  if (mounted) renderList();
+  refreshNet();
+  refreshSys();
+}
+
+$("btnLang").onclick = () => {
+  lang = lang === "en" ? "zh" : "en";
+  localStorage.setItem("fileman.lang", lang);
+  applyLang();
+};
+$("btnTheme").onclick = () => {
+  theme = theme === "light" ? "dark" : "light";
+  localStorage.setItem("fileman.theme", theme);
+  applyTheme();
+};
+$("screenSize").oninput = () => {
+  screenSize = parseInt($("screenSize").value, 10);
+  localStorage.setItem("fileman.screenSize", String(screenSize));
+  applyScreenSize();
+};
+
+$("file").onchange = ev => { uploadFiles(ev.target.files); ev.target.value = ""; };
+
+const drop = $("drop");
+drop.addEventListener("dragover", ev => { ev.preventDefault(); drop.classList.add("hover"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("hover"));
+drop.addEventListener("drop", ev => {
+  ev.preventDefault(); drop.classList.remove("hover");
+  if (!mounted) { toast(tr("先点“开始编辑”", "Click “Start editing” first")); return; }
+  uploadFiles(ev.dataTransfer.files);
+});
+
+(async () => {
+  applyTheme();
+  applyScreenSize();
+  applyLang();
+  await loadStatus();
+  if (mounted) await loadList(); else loadList();
+  tickClock();
+  await refreshNet();
+  await refreshSys();
+  await refreshProvision();
+  setInterval(tickClock, 1000);
+  setInterval(loadStatus, 10000);
+  setInterval(refreshNet, 2000);
+  setInterval(refreshSys, 3000);
+})();
+</script>
+</body>
+</html>
